@@ -13,7 +13,7 @@ from PIL import Image
 # --- Configuration ---
 PDF_PATH = "Copper Mountain Frontside Map.pdf"
 COORDS_FILE = "frontside_coords.json"
-OUTPUT_HTML = "copper_frontside_live.html"
+OUTPUT_HTML = "index.html"
 RENDER_DPI = 200  # Must match pick_coords.py
 
 LIFTS_URL = "https://api.coppercolorado.com/api/v1/dor/agent-friendly/lifts"
