@@ -6,6 +6,7 @@ import json
 import re
 import time
 from datetime import datetime
+from zoneinfo import ZoneInfo
 import requests
 import fitz  # PyMuPDF
 from PIL import Image
