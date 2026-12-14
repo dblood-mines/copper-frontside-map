@@ -136,7 +136,7 @@ def generate_html(b64_img: str, width: int, height: int, refresh_sec: int):
         coords = json.load(f)
 
     svg_shapes = build_svg_elements(coords, trail_statuses, lift_statuses)
-    updated_at = datetime.now().strftime("%b %d, %Y at %I:%M %p")
+    updated_at = datetime.now(ZoneInfo("America/Denver")).strftime("%b %d, %Y at %I:%M %p %Z")
     meta_refresh = f'<meta http-equiv="refresh" content="{refresh_sec}">' if refresh_sec > 0 else ""
 
     html_doc = f"""<!DOCTYPE html>
