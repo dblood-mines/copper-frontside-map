@@ -105,7 +105,7 @@ def build_svg_elements(coords: dict, trail_statuses: dict, lift_statuses: dict) 
 
     # Frontside Lifts
     for name, points in coords.get("lifts", {}).items():
-        if name not in FRONTSIDE_LIFTS or len(points) < 2:
+        if len(points) < 2:
             continue
         raw_status = lift_statuses.get(name.lower(), "unknown")
         color = STATUS_COLORS.get(raw_status, DEFAULT_COLOR)
