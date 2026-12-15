@@ -3,7 +3,6 @@ import base64
 import html
 import io
 import json
-import re
 import time
 from datetime import datetime
 from zoneinfo import ZoneInfo
@@ -21,29 +20,37 @@ LIFTS_URL = "https://api.coppercolorado.com/api/v1/dor/agent-friendly/lifts"
 TRAILS_URL = "https://api.coppercolorado.com/api/v1/dor/agent-friendly/trails"
 
 STATUS_COLORS = {
-    "open": "#2ecc71",       # Green
+    "open": "#2ecc71",       # Green (used for open lifts & fallback)
     "on hold": "#f39c12",    # Orange
     "closed": "#e74c3c",     # Red
     "expected": "#5dade2",   # Light Blue
 }
 DEFAULT_COLOR = "#95a5a6"    # Gray fallback
 
-FRONTSIDE_LIFTS = {
-    "American Eagle", "American Flyer", "Super Bee", "Timberline Express",
-    "Excelerator", "Kokomo Express", "Lumberjack", "Woodward Express",
-    "Rendezvous", "Resolution", "Alpine", "Sierra", "Pitchfork",
-    "Easy Rider", "Gem", "Rugrat", "Slingshot/Glide"
+DIFFICULTY_COLORS = {
+    "easiest": "#2ecc71",         # Green
+    "more_difficult": "#2471a3",  # Royal Blue (distinct from Expected light blue)
+    "most_difficult": "#1a1a1a",  # Black
+    "extreme": "#1a1a1a",         # Black
+}
+
+DIFFICULTY_LABELS = {
+    "easiest": "Easiest",
+    "more_difficult": "More Difficult",
+    "most_difficult": "Most Difficult",
+    "extreme": "Extreme",
 }
 
 
 def fetch_status_map(url: str) -> dict:
-    """Parses Copper Mountain's Markdown table API by reading column headers dynamically."""
+    """Parses Copper Mountain's Markdown table API for status and difficulty."""
     resp = requests.get(url, timeout=15)
     resp.raise_for_status()
-    statuses = {}
+    data_map = {}
 
     name_idx = 0
-    status_idx = 2  # Default fallback if header isn't found
+    status_idx = 2
+    diff_idx = 3  # 4th column on the trails table
 
     for line in resp.text.splitlines():
         line = line.strip()
@@ -53,21 +60,28 @@ def fetch_status_map(url: str) -> dict:
         parts = [p.strip() for p in line.strip("|").split("|")]
         lower_parts = [p.lower() for p in parts]
 
-        # Detect the header row and dynamically locate 'Name' and 'Status' columns
+        # Dynamically locate columns from the header row
         if "name" in lower_parts and "status" in lower_parts:
             name_idx = lower_parts.index("name")
             status_idx = lower_parts.index("status")
+            for key in ("difficulty", "rating", "ability"):
+                if key in lower_parts:
+                    diff_idx = lower_parts.index(key)
+                    break
             continue
 
         if len(parts) > max(name_idx, status_idx):
             name = parts[name_idx].lower()
-            # Normalize underscores/extra spaces (e.g., "on_hold" -> "on hold")
             status = parts[status_idx].lower().replace("_", " ").strip()
+            difficulty = parts[diff_idx].lower().strip() if len(parts) > diff_idx else ""
             if name:
-                statuses[name] = status
+                data_map[name] = {
+                    "status": status,
+                    "difficulty": difficulty,
+                }
 
-    print(f"[Info] Loaded {len(statuses)} statuses from {url.split('/')[-1]}")
-    return statuses
+    print(f"[Info] Loaded {len(data_map)} entries from {url.split('/')[-1]}")
+    return data_map
 
 
 def render_pdf_base64(pdf_path: str, dpi: int = 200) -> tuple[str, int, int]:
@@ -83,31 +97,41 @@ def render_pdf_base64(pdf_path: str, dpi: int = 200) -> tuple[str, int, int]:
     return b64, pix.width, pix.height
 
 
-def build_svg_elements(coords: dict, trail_statuses: dict, lift_statuses: dict) -> str:
-    """Builds interactive SVG polylines for all mapped Frontside trails and lifts."""
+def build_svg_elements(coords: dict, trail_data: dict, lift_data: dict) -> str:
+    """Builds interactive SVG polylines for all mapped trails and lifts."""
     elements = []
 
     # Trails
     for name, points in coords.get("trails", {}).items():
         if len(points) < 2:
             continue
-        raw_status = trail_statuses.get(name.lower(), "unknown")
-        color = STATUS_COLORS.get(raw_status, DEFAULT_COLOR)
+        info = trail_data.get(name.lower(), {})
+        raw_status = info.get("status", "unknown")
+        raw_diff = info.get("difficulty", "")
+
+        if raw_status == "open":
+            color = DIFFICULTY_COLORS.get(raw_diff, STATUS_COLORS["open"])
+        else:
+            color = STATUS_COLORS.get(raw_status, DEFAULT_COLOR)
+
         pts_str = " ".join(f"{x},{y}" for x, y in points)
         safe_name = html.escape(name)
         safe_status = html.escape(raw_status.title())
+        diff_label = DIFFICULTY_LABELS.get(raw_diff, "")
+        type_label = f"Trail • {diff_label}" if diff_label else "Trail"
 
         elements.append(
             f'<polyline class="feature trail" points="{pts_str}" '
-            f'stroke="{color}" data-name="{safe_name}" data-type="Trail" '
+            f'stroke="{color}" data-name="{safe_name}" data-type="{html.escape(type_label)}" '
             f'data-status="{safe_status}" data-color="{color}" />'
         )
 
-    # Frontside Lifts
+    # Lifts
     for name, points in coords.get("lifts", {}).items():
         if len(points) < 2:
             continue
-        raw_status = lift_statuses.get(name.lower(), "unknown")
+        info = lift_data.get(name.lower(), {})
+        raw_status = info.get("status", "unknown")
         color = STATUS_COLORS.get(raw_status, DEFAULT_COLOR)
         pts_str = " ".join(f"{x},{y}" for x, y in points)
         safe_name = html.escape(name)
@@ -118,7 +142,6 @@ def build_svg_elements(coords: dict, trail_statuses: dict, lift_statuses: dict) 
             f'stroke="{color}" data-name="{safe_name}" data-type="Lift" '
             f'data-status="{safe_status}" data-color="{color}" />'
         )
-        # Base & summit terminal dots
         for x, y in (points[0], points[-1]):
             elements.append(
                 f'<circle class="terminal" cx="{x}" cy="{y}" r="9" fill="{color}" />'
@@ -129,13 +152,13 @@ def build_svg_elements(coords: dict, trail_statuses: dict, lift_statuses: dict) 
 
 def generate_html(b64_img: str, width: int, height: int, refresh_sec: int):
     """Fetches latest statuses and writes the standalone interactive HTML map."""
-    lift_statuses = fetch_status_map(LIFTS_URL)
-    trail_statuses = fetch_status_map(TRAILS_URL)
+    lift_data = fetch_status_map(LIFTS_URL)
+    trail_data = fetch_status_map(TRAILS_URL)
 
     with open(COORDS_FILE, "r") as f:
         coords = json.load(f)
 
-    svg_shapes = build_svg_elements(coords, trail_statuses, lift_statuses)
+    svg_shapes = build_svg_elements(coords, trail_data, lift_data)
     updated_at = datetime.now(ZoneInfo("America/Denver")).strftime("%b %d, %Y at %I:%M %p %Z")
     meta_refresh = f'<meta http-equiv="refresh" content="{refresh_sec}">' if refresh_sec > 0 else ""
 
@@ -175,11 +198,11 @@ def generate_html(b64_img: str, width: int, height: int, refresh_sec: int):
     }}
     .trail {{
       stroke-width: 9;
-      opacity: 0.82;
+      opacity: 0.85;
     }}
     .lift {{
       stroke-width: 11;
-      stroke-dasharray: 1 18;
+      stroke-dasharray: 1 22;
       opacity: 0.95;
     }}
     .feature:hover {{
@@ -211,7 +234,6 @@ def generate_html(b64_img: str, width: int, height: int, refresh_sec: int):
       border-radius: 4px;
       font-weight: 600;
       font-size: 12px;
-      color: #111;
       margin-left: 6px;
     }}
     .legend {{
@@ -226,8 +248,9 @@ def generate_html(b64_img: str, width: int, height: int, refresh_sec: int):
       font-size: 13px;
       z-index: 50;
     }}
-    .legend h4 {{ margin: 0 0 8px 0; font-size: 14px; }}
-    .legend-row {{ display: flex; align-items: center; margin: 4px 0; }}
+    .legend h4 {{ margin: 0 0 6px 0; font-size: 14px; }}
+    .legend-section {{ font-size: 11px; font-weight: 700; text-transform: uppercase; color: #555; margin: 8px 0 4px 0; }}
+    .legend-row {{ display: flex; align-items: center; margin: 3px 0; }}
     .swatch {{
       width: 14px; height: 14px; border-radius: 3px;
       margin-right: 8px; border: 1px solid rgba(0,0,0,0.3);
@@ -249,7 +272,12 @@ def generate_html(b64_img: str, width: int, height: int, refresh_sec: int):
 
   <div class="legend">
     <h4>Copper Frontside Status</h4>
-    <div class="legend-row"><span class="swatch" style="background:#2ecc71;"></span>Open</div>
+    <div class="legend-section">Open Trails</div>
+    <div class="legend-row"><span class="swatch" style="background:#2ecc71;"></span>Easiest</div>
+    <div class="legend-row"><span class="swatch" style="background:#2471a3;"></span>More Difficult</div>
+    <div class="legend-row"><span class="swatch" style="background:#1a1a1a;"></span>Most Difficult / Extreme</div>
+    <div class="legend-section">Lifts &amp; Other Status</div>
+    <div class="legend-row"><span class="swatch" style="background:#2ecc71;"></span>Open Lift (Dotted)</div>
     <div class="legend-row"><span class="swatch" style="background:#f39c12;"></span>On Hold</div>
     <div class="legend-row"><span class="swatch" style="background:#e74c3c;"></span>Closed</div>
     <div class="legend-row"><span class="swatch" style="background:#5dade2;"></span>Expected</div>
@@ -264,9 +292,10 @@ def generate_html(b64_img: str, width: int, height: int, refresh_sec: int):
         const type = el.dataset.type;
         const status = el.dataset.status;
         const color = el.dataset.color;
+        const badgeTextColor = (color === '#1a1a1a' || color === '#2471a3') ? '#fff' : '#111';
 
         tooltip.style.borderLeftColor = color;
-        tooltip.innerHTML = `<strong>${{name}}</strong> (${{type}})<span class="badge" style="background:${{color}}">${{status}}</span>`;
+        tooltip.innerHTML = `<strong>${{name}}</strong> (${{type}})<span class="badge" style="background:${{color}};color:${{badgeTextColor}}">${{status}}</span>`;
         tooltip.style.display = 'block';
         tooltip.style.left = (e.clientX + 14) + 'px';
         tooltip.style.top = (e.clientY + 14) + 'px';
