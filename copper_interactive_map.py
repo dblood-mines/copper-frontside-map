@@ -22,7 +22,8 @@ TRAILS_URL = "https://api.coppercolorado.com/api/v1/dor/agent-friendly/trails"
 STATUS_COLORS = {
     "open": "#2ecc71",       # Green (used for open lifts & fallback)
     "on hold": "#f39c12",    # Orange
-    "closed": "#e74c3c",     # Red
+    "closed": "#95a5a6",     # gray
+    #"closed": "#e74c3c",     # Red
     "expected": "#5dade2",   # Light Blue
 }
 DEFAULT_COLOR = "#95a5a6"    # Gray fallback
@@ -279,7 +280,7 @@ def generate_html(b64_img: str, width: int, height: int, refresh_sec: int):
     <div class="legend-section">Lifts &amp; Other Status</div>
     <div class="legend-row"><span class="swatch" style="background:#2ecc71;"></span>Open Lift (Dotted)</div>
     <div class="legend-row"><span class="swatch" style="background:#f39c12;"></span>On Hold</div>
-    <div class="legend-row"><span class="swatch" style="background:#e74c3c;"></span>Closed</div>
+    <div class="legend-row"><span class="swatch" style="background:#95a5a6;"></span>Closed</div>
     <div class="legend-row"><span class="swatch" style="background:#5dade2;"></span>Expected</div>
     <div class="timestamp">Updated: {updated_at}</div>
   </div>
